@@ -147,3 +147,22 @@ body {
   box-decoration-break: clone;
   -webkit-box-decoration-break: clone;
 }
+
+/* subtitle phrases that highlight their group in the scatter when hovered */
+.hover-term {
+  cursor: default;
+  text-decoration: underline dotted;
+  text-underline-offset: 3px;
+}
+
+/* hints that mention hovering only show on devices that can hover, so a phone reader is
+   not told to do something a touch screen can't */
+.hover-hint {
+  display: none;
+}
+
+@media (hover: hover) {
+  .hover-hint {
+    display: inline;
+  }
+}

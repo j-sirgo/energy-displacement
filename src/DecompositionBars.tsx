@@ -1,3 +1,4 @@
+import { useState } from "react";
 import * as d3 from "d3";
 import type { FossilWhatIf } from "./derive";
 import { COLOR_FOSSIL_FELL, COLOR_FOSSIL_ROSE, COLOR_TEXT } from "./colors";
@@ -35,6 +36,10 @@ const shortWindowLabel = (d: FossilWhatIf) =>
 const halo = { stroke: "white", strokeWidth: 3, paintOrder: "stroke" } as const;
 
 export const DecompositionBars = ({ width, height, data }: DecompositionBarsProps) => {
+  // index of the hovered decade, or null. State rather than CSS because the hover also
+  // rewrites the note, and CSS can restyle marks but can't change text
+  const [hoveredIndex, setHoveredIndex] = useState<number | null>(null);
+
   const compact = width < COMPACT_WIDTH;
   const margin = compact ? MARGIN_COMPACT : MARGIN;
   const boundsWidth = width - margin.left - margin.right;
@@ -56,8 +61,30 @@ export const DecompositionBars = ({ width, height, data }: DecompositionBarsProp
   const showWords = barWidth >= MIN_WORDS_BAR_WIDTH;
   const showShares = barWidth >= MIN_SHARE_BAR_WIDTH;
 
-  const latest = data[data.length - 1];
-  const latestIsRecord = latest.avoided === d3.max(data, (d) => d.avoided);
+  // the decade in focus: the hovered one, or the latest when nothing is hovered. It is drawn
+  // at full opacity, gets the bold label, and is the one the note describes
+  const focusIndex = hoveredIndex ?? data.length - 1;
+  const focus = data[focusIndex];
+  const focusIsRecord = focus.avoided === d3.max(data, (d) => d.avoided);
+  const focusLabel = compact ? shortWindowLabel(focus) : windowLabel(focus);
+  const focusAvoided = formatAmount(focus.avoided);
+  const focusActual = formatAmount(focus.actual);
+  // two lines, in a short form on compact charts; a different sentence for a decade in which
+  // the fossil slice grew, so nothing was avoided
+  const noteLines =
+    focus.avoided > 0
+      ? compact
+        ? [`${focusLabel}: ${focusAvoided} thousand TWh avoided,`, `but fossil still grew by ${focusActual}`]
+        : [
+            `${focusLabel}: ${focusAvoided} thousand TWh avoided${focusIsRecord ? ", the most of any decade," : ","}`,
+            `but fossil energy still grew by ${focusActual} thousand TWh`,
+          ]
+      : compact
+        ? [`${focusLabel}: nothing avoided,`, `and fossil grew by ${focusActual}`]
+        : [
+            `${focusLabel}: nothing avoided, because the fossil slice grew,`,
+            `and fossil energy grew by ${focusActual} thousand TWh`,
+          ];
 
   return (
     <svg width={width} height={height}>
@@ -97,15 +124,15 @@ export const DecompositionBars = ({ width, height, data }: DecompositionBarsProp
           const label = windowLabel(d);
           const x = xScale(label) ?? 0;
           const cx = x + barWidth / 2;
-          const isLatest = i === data.length - 1;
+          const isFocus = i === focusIndex;
           const yActual = yScale(d.actual);
           const yWhatIf = yScale(d.whatIf);
           const gapHeight = yActual - yWhatIf; // > 0 when the shrinking slice avoided some growth
 
           return (
             <g key={label}>
-              {/* only the shapes of earlier decades are faded; their labels stay readable */}
-              <g opacity={isLatest ? 1 : 0.45}>
+              {/* only the shapes of the other decades are faded; their labels stay readable */}
+              <g opacity={isFocus ? 1 : 0.45}>
                 {/* actual growth: solid */}
                 <rect x={x} width={barWidth} y={yActual} height={boundsHeight - yActual} fill={COLOR_FOSSIL_ROSE} />
                 {/* the gap up to the what-if level: growth that was avoided */}
@@ -167,8 +194,8 @@ export const DecompositionBars = ({ width, height, data }: DecompositionBarsProp
                 y={boundsHeight + 18}
                 textAnchor="middle"
                 fontSize={11}
-                fontWeight={isLatest ? 600 : 400}
-                fill={isLatest ? COLOR_TEXT : "#57606a"}
+                fontWeight={isFocus ? 600 : 400}
+                fill={isFocus ? COLOR_TEXT : "#57606a"}
               >
                 {compact ? shortWindowLabel(d) : label}
               </text>
@@ -181,22 +208,35 @@ export const DecompositionBars = ({ width, height, data }: DecompositionBarsProp
           );
         })}
 
-        {/* note on the latest decade, right-aligned to the plot, in a short form on compact
-            charts; <tspan> lines need their own x, or each would start where the previous one ended */}
-        {latest.avoided > 0 && (
-          <text y={0} textAnchor="end" fontSize={compact ? 11 : 12} fill={COLOR_TEXT} {...halo}>
-            <tspan x={boundsWidth} dy="0.8em" fontWeight={600}>
-              {compact
-                ? `${shortWindowLabel(latest)}: ${formatAmount(latest.avoided)} thousand TWh avoided,`
-                : `${windowLabel(latest)}: ${formatAmount(latest.avoided)} thousand TWh avoided${latestIsRecord ? ", the most of any decade," : ","}`}
-            </tspan>
-            <tspan x={boundsWidth} dy="1.3em">
-              {compact
-                ? `but fossil still grew by ${formatAmount(latest.actual)}`
-                : `but fossil energy still grew by ${formatAmount(latest.actual)} thousand TWh`}
-            </tspan>
-          </text>
-        )}
+        {/* note on the decade in focus, right-aligned to the plot; <tspan> lines need their
+            own x, or each would start where the previous one ended */}
+        <text y={0} textAnchor="end" fontSize={compact ? 11 : 12} fill={COLOR_TEXT} {...halo}>
+          <tspan x={boundsWidth} dy="0.8em" fontWeight={600}>
+            {noteLines[0]}
+          </tspan>
+          <tspan x={boundsWidth} dy="1.3em">
+            {noteLines[1]}
+          </tspan>
+        </text>
+
+        {/* invisible hit areas, one per decade, drawn last so nothing sits on top of them.
+            Each is a full band step wide (bar plus padding) and runs from the top of the plot
+            to below the labels, so neighbors touch and there is no gap to flicker in. The
+            leave handler is on the <g>: a <g> has no area of its own, so it fires only when
+            the cursor leaves every rect inside it */}
+        <g onMouseLeave={() => setHoveredIndex(null)}>
+          {data.map((d, i) => (
+            <rect
+              key={windowLabel(d)}
+              x={(xScale(windowLabel(d)) ?? 0) - (xScale.step() - barWidth) / 2}
+              width={xScale.step()}
+              y={0}
+              height={boundsHeight + margin.bottom}
+              fill="transparent"
+              onMouseEnter={() => setHoveredIndex(i)}
+            />
+          ))}
+        </g>
       </g>
     </svg>
   );

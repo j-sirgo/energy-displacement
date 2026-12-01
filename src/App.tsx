@@ -1,3 +1,4 @@
+import { useState } from "react";
 import * as d3 from "d3";
 import { data } from "./data";
 import {
@@ -72,6 +73,16 @@ const green = { color: COLOR_FOSSIL_FELL };
 const shaded = { background: COLOR_HIGHLIGHT, padding: "1px 4px", borderRadius: 3 };
 
 function App() {
+  // the group whose phrase is hovered in the scatter's subtitle. It lives here, not in the
+  // scatter, because the subtitle and the chart are siblings: only a shared parent can pass
+  // the same value to both (lifting state up)
+  const [hoveredGroup, setHoveredGroup] = useState<ChangeGroup | null>(null);
+  // the handlers every hoverable phrase needs, spread onto it with {...hoverGroup("added")}
+  const hoverGroup = (group: ChangeGroup) => ({
+    onMouseEnter: () => setHoveredGroup(group),
+    onMouseLeave: () => setHoveredGroup(null),
+  });
+
   return (
     <main className="page">
       <header className="page-header">
@@ -123,6 +134,7 @@ function App() {
             <strong style={orange}>fossil</strong> kept climbing.{" "}
             <strong style={{ color: COLOR_NET }}>Total</strong> energy stays close to fossil because
             fossil fuels were {formatShare(fossilShare2000)} of it in 2000.
+            <span className="hover-hint"> Hover the chart to read any year.</span>
           </p>
           <ResponsiveIndexedLines data={worldIndexed} />
         </section>
@@ -138,6 +150,7 @@ function App() {
             shrank. The two percentages under each bar are that slice at the start and at the end
             of the decade: 86%→81% means fossil fuels went from 86% of all energy to 81%. In
             1994–2004 the slice grew slightly, so there is no gap.
+            <span className="hover-hint"> Hover a decade to read its note.</span>
           </p>
           <ResponsiveDecompositionBars data={worldWhatIf} />
         </section>
@@ -151,14 +164,27 @@ function App() {
           <p className="subtitle">
             Each dot is a country, {START}–{END}. Further right means it added more low-carbon
             energy; higher means it burned more fossil fuel. In {added.length} countries{" "}
-            <strong style={orange}>fossil use grew</strong>. In {replaced.length},{" "}
-            <strong style={green}>fossil use fell and low-carbon grew by more</strong>. In{" "}
-            {usedLess.length}, fossil use fell mostly because the country{" "}
-            <span className="hollow">used less energy overall</span>: those are below the dashed
-            line, which marks no change in total energy use. The axes are stretched near zero so
-            the smaller countries don't pile up: read the numbers on the axes, not the distances.
+            <strong className="hover-term" style={orange} {...hoverGroup("added")}>
+              fossil use grew
+            </strong>
+            . In {replaced.length},{" "}
+            <strong className="hover-term" style={green} {...hoverGroup("replaced")}>
+              fossil use fell and low-carbon grew by more
+            </strong>
+            . In {usedLess.length}, fossil use fell mostly because the country{" "}
+            <span className="hollow hover-term" {...hoverGroup("usedLess")}>
+              used less energy overall
+            </span>
+            : those are below the dashed line, which marks no change in total energy use. The axes
+            are stretched near zero so the smaller countries don't pile up: read the numbers on
+            the axes, not the distances.
+            <span className="hover-hint">
+              {" "}
+              Hover the chart for a country's exact numbers, or one of the three underlined
+              phrases to pick out its group.
+            </span>
           </p>
-          <ResponsiveReplacementScatter data={countryChanges} />
+          <ResponsiveReplacementScatter data={countryChanges} hoveredGroup={hoveredGroup} />
         </section>
 
         <section className="card wide">
@@ -171,6 +197,10 @@ function App() {
             <span style={shaded}>shaded years</span> are {START}–{END}. The arrow after a
             country's name shows whether its fossil use fell (▼) or rose (▲) over them. Biggest
             energy users first.
+            <span className="hover-hint">
+              {" "}
+              Hover a panel to read its values and mark the same year in every country.
+            </span>
           </p>
           <ResponsiveSmallMultiples data={countrySeries} />
         </section>

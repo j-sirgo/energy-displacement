@@ -1,7 +1,8 @@
+import { useState } from "react";
 import * as d3 from "d3";
 import { FOCUS } from "./derive";
 import type { IndexedPoint } from "./derive";
-import { COLOR_FOSSIL_FELL, COLOR_FOSSIL_ROSE, COLOR_HIGHLIGHT, COLOR_NET } from "./colors";
+import { COLOR_FOSSIL_FELL, COLOR_FOSSIL_ROSE, COLOR_HIGHLIGHT, COLOR_NET, COLOR_TEXT } from "./colors";
 
 type IndexedLinesProps = {
   width: number;
@@ -30,7 +31,13 @@ const CHAR_WIDTH = 6; // rough width of one character at 11px
 
 const formatYear = d3.format("d"); // 2000, not 2,000
 
+const HOVER_LABEL_GAP = 14; // least vertical distance between two hovered values
+
 export const IndexedLines = ({ width, height, data }: IndexedLinesProps) => {
+  // the year nearest the cursor, or null. Storing the snapped year, not the cursor's pixel
+  // position, means the chart re-renders at most once per year crossed, not on every pixel
+  const [hoveredYear, setHoveredYear] = useState<number | null>(null);
+
   const boundsWidth = width - MARGIN.left - MARGIN.right;
   const boundsHeight = height - MARGIN.top - MARGIN.bottom;
   if (boundsWidth <= 0 || boundsHeight <= 0 || data.length === 0) return null;
@@ -151,6 +158,29 @@ export const IndexedLines = ({ width, height, data }: IndexedLinesProps) => {
     if (overlaps(noteBox, box)) dipNoteY = box.y1 + 13;
   }
 
+  // --- hover ---
+  const hoveredPoint = data.find((d) => d.year === hoveredYear) ?? null;
+  const hoveredX = hoveredPoint ? xScale(hoveredPoint.year) : 0;
+  // one mark per line at the hovered year, highest on screen first
+  const hoverMarks = hoveredPoint
+    ? SERIES.map((s) => ({ ...s, value: hoveredPoint[s.key], y: yScale(hoveredPoint[s.key]) })).sort(
+        (a, b) => a.y - b.y,
+      )
+    : [];
+  // each value sits level with its dot, then is pushed down just enough to clear the one
+  // above it (the three lines are close together in the early years); if that runs off
+  // the bottom of the plot, the stack is pushed back up
+  const hoverLabelYs = hoverMarks.map((m) => m.y + 4);
+  for (let i = 1; i < hoverLabelYs.length; i++) {
+    hoverLabelYs[i] = Math.max(hoverLabelYs[i], hoverLabelYs[i - 1] + HOVER_LABEL_GAP);
+  }
+  for (let i = hoverLabelYs.length - 1; i >= 0; i--) {
+    const lowest = boundsHeight - 4 - (hoverLabelYs.length - 1 - i) * HOVER_LABEL_GAP;
+    hoverLabelYs[i] = Math.min(hoverLabelYs[i], lowest);
+  }
+  // the values go on the side of the cursor line with more room
+  const hoverRight = hoveredX < boundsWidth / 2;
+
   return (
     <svg width={width} height={height}>
       <g transform={`translate(${MARGIN.left},${MARGIN.top})`}>
@@ -183,8 +213,11 @@ export const IndexedLines = ({ width, height, data }: IndexedLinesProps) => {
           </g>
         ))}
 
-        {/* x tick labels */}
-        {xTicks.map((t) => (
+        {/* x tick labels; while hovering, any tick within 32px of the hovered year makes
+            way for the hovered year's own label */}
+        {xTicks
+          .filter((t) => !hoveredPoint || Math.abs(xScale(t) - hoveredX) >= 32)
+          .map((t) => (
           <text
             key={t}
             x={xScale(t)}
@@ -211,16 +244,19 @@ export const IndexedLines = ({ width, height, data }: IndexedLinesProps) => {
               stroke="#8c959f"
               strokeDasharray="2 3"
             />
-            <text
-              x={dipNoteX}
-              y={dipNoteY}
-              textAnchor="middle"
-              fontSize={11}
-              fill="#57606a"
-              {...halo}
-            >
-              {dipNote}
-            </text>
+            {/* hidden while hovering, so it can't sit under the hovered values */}
+            {!hoveredPoint && (
+              <text
+                x={dipNoteX}
+                y={dipNoteY}
+                textAnchor="middle"
+                fontSize={11}
+                fill="#57606a"
+                {...halo}
+              >
+                {dipNote}
+              </text>
+            )}
           </g>
         )}
 
@@ -237,10 +273,13 @@ export const IndexedLines = ({ width, height, data }: IndexedLinesProps) => {
           );
         })}
 
-        {/* leader lines for labels placed away from their line */}
+        {/* leader lines for labels placed away from their line. The end labels and their
+            leaders are hidden while hovering: the hovered values use the same "name value"
+            form, so the lines stay identified and the two sets of labels can't collide */}
         {endLabels.map(
           (l) =>
-            l.leader && (
+            l.leader &&
+            !hoveredPoint && (
               <line
                 key={`leader-${l.key}`}
                 x1={l.leader.x}
@@ -254,20 +293,74 @@ export const IndexedLines = ({ width, height, data }: IndexedLinesProps) => {
         )}
 
         {/* end labels, drawn after all three lines so no line paints over them */}
-        {endLabels.map((l) => (
-          <text
-            key={`label-${l.key}`}
-            x={l.x}
-            y={l.y}
-            textAnchor="end"
-            fontSize={12}
-            fontWeight={600}
-            fill={l.color}
-            {...halo}
-          >
-            {l.text}
-          </text>
-        ))}
+        {!hoveredPoint &&
+          endLabels.map((l) => (
+            <text
+              key={`label-${l.key}`}
+              x={l.x}
+              y={l.y}
+              textAnchor="end"
+              fontSize={12}
+              fontWeight={600}
+              fill={l.color}
+              {...halo}
+            >
+              {l.text}
+            </text>
+          ))}
+
+        {/* hover layer: a cursor line at the hovered year, a dot and a value on each line,
+            and the year on the axis */}
+        {hoveredPoint && (
+          <g>
+            <line x1={hoveredX} x2={hoveredX} y1={0} y2={boundsHeight} stroke={COLOR_TEXT} />
+            <text
+              x={hoveredX}
+              y={boundsHeight + 20}
+              // right-aligned at the right edge, like the last tick label
+              textAnchor={hoveredX > boundsWidth - 16 ? "end" : "middle"}
+              fontSize={11}
+              fontWeight={600}
+              fill={COLOR_TEXT}
+            >
+              {hoveredPoint.year}
+            </text>
+            {hoverMarks.map((m) => (
+              <circle key={m.key} cx={hoveredX} cy={m.y} r={4} fill={m.color} stroke="white" />
+            ))}
+            {hoverMarks.map((m, i) => (
+              <text
+                key={m.key}
+                x={hoveredX + (hoverRight ? 9 : -9)}
+                y={hoverLabelYs[i]}
+                textAnchor={hoverRight ? "start" : "end"}
+                fontSize={12}
+                fontWeight={600}
+                fill={m.color}
+                {...halo}
+              >
+                {m.label} {Math.round(m.value)}
+              </text>
+            ))}
+          </g>
+        )}
+
+        {/* invisible rect over the plot, drawn last so it receives the mouse. The cursor's x
+            is turned back into a year with xScale.invert and rounded, which snaps the cursor
+            line to the nearest year, so the lines themselves never have to be hit */}
+        <rect
+          x={0}
+          y={0}
+          width={boundsWidth}
+          height={boundsHeight}
+          fill="transparent"
+          onMouseMove={(e) => {
+            const rect = e.currentTarget.getBoundingClientRect();
+            const year = Math.round(xScale.invert(e.clientX - rect.left));
+            setHoveredYear(Math.max(firstYear, Math.min(lastYear, year)));
+          }}
+          onMouseLeave={() => setHoveredYear(null)}
+        />
       </g>
     </svg>
   );

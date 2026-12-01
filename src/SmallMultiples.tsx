@@ -1,3 +1,4 @@
+import { useState } from "react";
 import * as d3 from "d3";
 import { FOCUS } from "./derive";
 import type { CountryPoint, CountrySeries } from "./derive";
@@ -24,14 +25,24 @@ export const getColumnCount = (width: number) =>
 const formatMax = d3.format(","); // 40000 -> "40,000"
 const formatMaxCompact = d3.format(".2~s"); // 40000 -> "40k"
 const formatYear = d3.format("d");
+const formatValue = d3.format(",.0f");
+
+// white outline behind the hovered values, so the lines can't cut through them
+const halo = { stroke: "white", strokeWidth: 3, paintOrder: "stroke" } as const;
 
 type PanelProps = {
   series: CountrySeries;
   width: number;
   xDomain: [number, number];
+  // the year under the cursor in any panel, marked in every panel; null when not hovering
+  hoveredYear: number | null;
+  // true only in the panel the cursor is in: that one also prints its two values
+  showValues: boolean;
+  // called with the year under the cursor when the mouse moves over this panel
+  onHover: (year: number) => void;
 };
 
-const Panel = ({ series, width, xDomain }: PanelProps) => {
+const Panel = ({ series, width, xDomain, hoveredYear, showValues, onHover }: PanelProps) => {
   const boundsWidth = width - PANEL_MARGIN.left - PANEL_MARGIN.right;
   const boundsHeight = PANEL_HEIGHT - PANEL_MARGIN.top - PANEL_MARGIN.bottom;
 
@@ -56,6 +67,31 @@ const Panel = ({ series, width, xDomain }: PanelProps) => {
   const fossilEnd = fossilAt(FOCUS[1]);
   const fossilArrow =
     fossilStart === null || fossilEnd === null ? null : fossilEnd < fossilStart ? "▼" : "▲";
+
+  // --- hover ---
+  // this country's point for the hovered year; missing for Russia before 1985
+  const hoveredX = hoveredYear === null ? null : xScale(hoveredYear);
+  const hoveredPoint =
+    hoveredYear === null ? null : (series.points.find((p) => p.year === hoveredYear) ?? null);
+  // one mark per line that has a value that year, highest on screen first
+  const marks = [
+    { key: "fossil", value: hoveredPoint?.fossil ?? null, color: COLOR_FOSSIL_ROSE },
+    { key: "lowCarbon", value: hoveredPoint?.lowCarbon ?? null, color: COLOR_FOSSIL_FELL },
+  ]
+    .flatMap((m) => (m.value === null ? [] : [{ ...m, value: m.value, y: yScale(m.value) }]))
+    .sort((a, b) => a.y - b.y);
+  // value labels: the upper line's goes above its dot and the lower line's below, then both
+  // are kept inside the panel and at least 12px apart, for years when the lines are close
+  const labelYs = marks.map((m, i) => (i === 0 ? m.y - 5 : m.y + 12));
+  if (labelYs.length === 2) {
+    labelYs[1] = Math.min(labelYs[1], boundsHeight - 3);
+    labelYs[0] = Math.max(9, Math.min(labelYs[0], labelYs[1] - 12));
+    labelYs[1] = Math.max(labelYs[1], labelYs[0] + 12);
+  } else if (labelYs.length === 1) {
+    labelYs[0] = Math.max(9, labelYs[0]);
+  }
+  // the values go on the side of the cursor line with more room
+  const valuesRight = hoveredX !== null && hoveredX < boundsWidth / 2;
 
   return (
     <g transform={`translate(${PANEL_MARGIN.left},${PANEL_MARGIN.top})`}>
@@ -88,18 +124,85 @@ const Panel = ({ series, width, xDomain }: PanelProps) => {
       <path d={lineFor("fossil")} fill="none" stroke={COLOR_FOSSIL_ROSE} strokeWidth={1.75} />
       <path d={lineFor("lowCarbon")} fill="none" stroke={COLOR_FOSSIL_FELL} strokeWidth={1.75} />
 
-      {/* first and last year only; the x range is the same in every panel */}
-      <text y={boundsHeight + 13} fontSize={10} fill="#57606a">
-        {formatYear(xDomain[0])}
-      </text>
-      <text x={boundsWidth} y={boundsHeight + 13} textAnchor="end" fontSize={10} fill="#57606a">
-        {formatYear(xDomain[1])}
-      </text>
+      {/* first and last year only; the x range is the same in every panel. While hovering,
+          the hovered year takes their place so the two can't overlap */}
+      {hoveredX === null ? (
+        <>
+          <text y={boundsHeight + 13} fontSize={10} fill="#57606a">
+            {formatYear(xDomain[0])}
+          </text>
+          <text x={boundsWidth} y={boundsHeight + 13} textAnchor="end" fontSize={10} fill="#57606a">
+            {formatYear(xDomain[1])}
+          </text>
+        </>
+      ) : (
+        <g>
+          {/* cursor line at the hovered year, in every panel */}
+          <line x1={hoveredX} x2={hoveredX} y1={0} y2={boundsHeight} stroke="#8c959f" />
+          <text
+            // kept 12px inside the panel so a year at either end isn't cut off
+            x={Math.max(12, Math.min(boundsWidth - 12, hoveredX))}
+            y={boundsHeight + 13}
+            textAnchor="middle"
+            fontSize={10}
+            fontWeight={showValues ? 600 : 400}
+            fill={showValues ? COLOR_TEXT : "#57606a"}
+          >
+            {hoveredYear}
+          </text>
+          {marks.map((m) => (
+            <circle key={m.key} cx={hoveredX} cy={m.y} r={3} fill={m.color} stroke="white" />
+          ))}
+          {/* the two values, only in the panel under the cursor */}
+          {showValues &&
+            marks.map((m, i) => (
+              <text
+                key={m.key}
+                x={hoveredX + (valuesRight ? 6 : -6)}
+                y={labelYs[i]}
+                textAnchor={valuesRight ? "start" : "end"}
+                fontSize={10}
+                fontWeight={600}
+                fill={m.color}
+                {...halo}
+              >
+                {formatValue(m.value)}
+              </text>
+            ))}
+        </g>
+      )}
+
+      {/* invisible rect over the whole panel cell, drawn last so it receives the mouse.
+          It reaches half the gap past each side, so neighboring panels' rects touch and the
+          cursor is always over one of them */}
+      <rect
+        x={-PANEL_MARGIN.left - GAP / 2}
+        y={-PANEL_MARGIN.top}
+        width={width + GAP}
+        height={PANEL_HEIGHT}
+        fill="transparent"
+        onMouseMove={(e) => {
+          // cursor x inside the plot area: window position, minus the rect's left edge,
+          // minus the part of the rect that sits left of the plot area
+          const rect = e.currentTarget.getBoundingClientRect();
+          const x = e.clientX - rect.left - GAP / 2 - PANEL_MARGIN.left;
+          // xScale.invert turns pixels back into a year; round to snap to a whole year
+          const year = Math.round(xScale.invert(x));
+          onHover(Math.max(xDomain[0], Math.min(xDomain[1], year)));
+        }}
+      />
     </g>
   );
 };
 
 export const SmallMultiples = ({ width, data }: SmallMultiplesProps) => {
+  // the hover state lives here, above the panels, because every panel has to read the same
+  // year: lifting state up, on a small scale. Both values are primitives (a number and a
+  // string), so setting one to the value it already has does not re-render; the 27 panels
+  // redraw only when the cursor reaches a new year or a new panel
+  const [hoveredYear, setHoveredYear] = useState<number | null>(null);
+  const [hoveredCountry, setHoveredCountry] = useState<string | null>(null);
+
   if (width <= 0 || data.length === 0) return null;
 
   const columns = getColumnCount(width);
@@ -110,14 +213,33 @@ export const SmallMultiples = ({ width, data }: SmallMultiplesProps) => {
   const xDomain = d3.extent(data.flatMap((s) => s.points), (p) => p.year) as [number, number];
 
   return (
-    <svg width={width} height={height}>
+    // the hover is cleared only when the cursor leaves the whole svg, not each panel, so
+    // moving from one panel to the next never passes through a "nothing hovered" state
+    <svg
+      width={width}
+      height={height}
+      onMouseLeave={() => {
+        setHoveredYear(null);
+        setHoveredCountry(null);
+      }}
+    >
       {data.map((series, i) => {
         // fill the grid row by row
         const col = i % columns;
         const row = Math.floor(i / columns);
         return (
           <g key={series.country} transform={`translate(${col * (panelWidth + GAP)},${row * PANEL_HEIGHT})`}>
-            <Panel series={series} width={panelWidth} xDomain={xDomain} />
+            <Panel
+              series={series}
+              width={panelWidth}
+              xDomain={xDomain}
+              hoveredYear={hoveredYear}
+              showValues={hoveredCountry === series.country}
+              onHover={(year) => {
+                setHoveredYear(year);
+                setHoveredCountry(series.country);
+              }}
+            />
           </g>
         );
       })}

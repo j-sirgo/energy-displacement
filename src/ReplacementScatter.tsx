@@ -1,12 +1,15 @@
+import { useState } from "react";
 import * as d3 from "d3";
 import { getChangeGroup } from "./derive";
-import type { CountryChange } from "./derive";
+import type { ChangeGroup, CountryChange } from "./derive";
 import { COLOR_FOSSIL_FELL, COLOR_FOSSIL_ROSE, COLOR_TEXT } from "./colors";
 
 type ReplacementScatterProps = {
   width: number;
   height: number;
   data: CountryChange[];
+  // a group hovered in the card's subtitle (state lifted up to App), or null
+  hoveredGroup: ChangeGroup | null;
 };
 
 const MARGIN = { top: 16, right: 28, bottom: 48, left: 64 };
@@ -25,6 +28,11 @@ const LABEL_CHAR_WIDTH = 6.2; // rough width of one character at LABEL_FONT_SIZE
 const LABEL_HEIGHT = 12;
 
 const formatTick = d3.format(",");
+const formatChange = d3.format("+,.0f"); // +210, −563
+
+// opacity of the dots and labels that are not the hovered country or group
+const DIMMED = 0.2;
+const READOUT_LINE_HEIGHT = 13;
 
 // white outline behind text, so gridlines and dots can't cut through it
 const halo = { stroke: "white", strokeWidth: 3, paintOrder: "stroke" } as const;
@@ -128,7 +136,11 @@ const placeLabels = (
   return placed;
 };
 
-export const ReplacementScatter = ({ width, height, data }: ReplacementScatterProps) => {
+export const ReplacementScatter = ({ width, height, data, hoveredGroup }: ReplacementScatterProps) => {
+  // the country whose dot is nearest the cursor, or null when the cursor is outside the plot.
+  // A hook must run on every render, so it sits above the early return below
+  const [hoveredCountry, setHoveredCountry] = useState<string | null>(null);
+
   const boundsWidth = width - MARGIN.left - MARGIN.right;
   const boundsHeight = height - MARGIN.top - MARGIN.bottom;
   if (boundsWidth <= 0 || boundsHeight <= 0) return null;
@@ -165,7 +177,10 @@ export const ReplacementScatter = ({ width, height, data }: ReplacementScatterPr
     cy: yScale(d.dFossil),
     size: Math.abs(d.dLowCarbon) + Math.abs(d.dFossil),
     group: getChangeGroup(d),
+    dLowCarbon: d.dLowCarbon,
+    dFossil: d.dFossil,
   }));
+  const pointOf = new Map(points.map((p) => [p.country, p]));
   // the line's label, shortened on narrow charts (same 360px cut-off as the 2020 note in
   // the indexed lines), and its rotated bounding box, kept clear of country labels
   const lineLabel = boundsWidth < 360 ? "total unchanged" : "total energy use unchanged";
@@ -180,6 +195,25 @@ export const ReplacementScatter = ({ width, height, data }: ReplacementScatterPr
     y1: lineLabelY + halfH,
   };
   const labels = placeLabels(points, boundsWidth, boundsHeight, [lineLabelBox]);
+
+  // --- hover ---
+  // a hovered dot wins over a group hovered in the subtitle; with neither, everything is active
+  const hovered = hoveredCountry === null ? null : (pointOf.get(hoveredCountry) ?? null);
+  const isActive = (country: string) => {
+    const p = pointOf.get(country);
+    if (!p) return true;
+    return hovered ? p.country === hovered.country : hoveredGroup ? p.group === hoveredGroup : true;
+  };
+
+  // the readout goes on the side of the dot with more room, and above it unless the dot is
+  // near the top. The drop lines run down and to the left, so they never cross a readout above
+  const readoutRight = hovered !== null && hovered.cx < boundsWidth / 2;
+  const readoutX = hovered ? hovered.cx + (readoutRight ? 12 : -12) : 0;
+  const readoutY = hovered
+    ? hovered.cy > 56
+      ? hovered.cy - 12 - 2 * READOUT_LINE_HEIGHT
+      : hovered.cy + 20
+    : 0;
 
   return (
     <svg width={width} height={height}>
@@ -216,8 +250,15 @@ export const ReplacementScatter = ({ width, height, data }: ReplacementScatterPr
         {/* leader lines for labels placed away from their dot; drawn before the dots */}
         {labels.map(
           (l) =>
-            l.leader && (
-              <line key={`leader-${l.country}`} {...l.leader} stroke="#57606a" strokeWidth={1} />
+            l.leader &&
+            l.country !== hovered?.country && (
+              <line
+                key={`leader-${l.country}`}
+                {...l.leader}
+                stroke="#57606a"
+                strokeWidth={1}
+                opacity={isActive(l.country) ? 1 : DIMMED}
+              />
             ),
         )}
 
@@ -233,24 +274,30 @@ export const ReplacementScatter = ({ width, height, data }: ReplacementScatterPr
             fillOpacity={p.group === "usedLess" ? 1 : 0.85}
             stroke={p.group === "usedLess" ? COLOR_FOSSIL_FELL : "white"}
             strokeWidth={p.group === "usedLess" ? 2 : 1}
+            opacity={isActive(p.country) ? 1 : DIMMED}
           />
         ))}
 
         {/* country labels, drawn after the dots so nothing paints over them */}
-        {labels.map((l) => (
-          <text
-            key={l.country}
-            x={l.x}
-            y={l.y}
-            dy="0.32em"
-            textAnchor={l.anchor}
-            fontSize={LABEL_FONT_SIZE}
-            fill={COLOR_TEXT}
-            {...halo}
-          >
-            {l.country}
-          </text>
-        ))}
+        {labels.map(
+          (l) =>
+            // the hovered country's label is replaced by its readout
+            l.country !== hovered?.country && (
+              <text
+                key={l.country}
+                x={l.x}
+                y={l.y}
+                dy="0.32em"
+                textAnchor={l.anchor}
+                fontSize={LABEL_FONT_SIZE}
+                fill={COLOR_TEXT}
+                opacity={isActive(l.country) ? 1 : DIMMED}
+                {...halo}
+              >
+                {l.country}
+              </text>
+            ),
+        )}
 
         <text
           transform={`translate(${lineLabelX},${lineLabelY}) rotate(${lineLabelAngle})`}
@@ -276,6 +323,77 @@ export const ReplacementScatter = ({ width, height, data }: ReplacementScatterPr
         >
           Change in fossil energy (TWh) →
         </text>
+
+        {/* hover layer: drop lines to both axes, a ring around the dot, and the exact values.
+            Only this layer is added or removed on hover; the dots above just change opacity */}
+        {hovered && (
+          <g>
+            <line
+              x1={hovered.cx}
+              x2={hovered.cx}
+              y1={hovered.cy + DOT_RADIUS + 3}
+              y2={boundsHeight}
+              stroke={COLOR_TEXT}
+              strokeDasharray="2 3"
+            />
+            <line
+              x1={0}
+              x2={hovered.cx - DOT_RADIUS - 3}
+              y1={hovered.cy}
+              y2={hovered.cy}
+              stroke={COLOR_TEXT}
+              strokeDasharray="2 3"
+            />
+            <circle
+              cx={hovered.cx}
+              cy={hovered.cy}
+              r={DOT_RADIUS + 3}
+              fill="none"
+              stroke={COLOR_TEXT}
+              strokeWidth={1.5}
+            />
+            <text
+              y={readoutY}
+              textAnchor={readoutRight ? "start" : "end"}
+              fontSize={LABEL_FONT_SIZE}
+              {...halo}
+            >
+              <tspan x={readoutX} fontWeight={600} fill={COLOR_TEXT}>
+                {hovered.country}
+              </tspan>
+              <tspan x={readoutX} dy={READOUT_LINE_HEIGHT} fill={COLOR_FOSSIL_ROSE}>
+                fossil {formatChange(hovered.dFossil)} TWh
+              </tspan>
+              <tspan x={readoutX} dy={READOUT_LINE_HEIGHT} fill={COLOR_FOSSIL_FELL}>
+                low-carbon {formatChange(hovered.dLowCarbon)} TWh
+              </tspan>
+            </text>
+          </g>
+        )}
+
+        {/* invisible rect over the whole plot, drawn last so it receives every mouse event.
+            It finds the dot closest to the cursor, so a 5px dot never has to be hit exactly
+            and there are no gaps to flicker in. fill="transparent" still catches the mouse;
+            fill="none" would not */}
+        <rect
+          x={0}
+          y={0}
+          width={boundsWidth}
+          height={boundsHeight}
+          fill="transparent"
+          onMouseMove={(e) => {
+            // clientX and clientY are relative to the window; subtracting the rect's own
+            // corner gives the cursor in the plot's coordinates, the same ones as cx and cy
+            const rect = e.currentTarget.getBoundingClientRect();
+            const mx = e.clientX - rect.left;
+            const my = e.clientY - rect.top;
+            const nearest = d3.least(points, (p) => Math.hypot(p.cx - mx, p.cy - my));
+            // setting the same name again does not re-render, so the chart only redraws
+            // when the nearest country changes, not on every pixel of movement
+            setHoveredCountry(nearest ? nearest.country : null);
+          }}
+          onMouseLeave={() => setHoveredCountry(null)}
+        />
       </g>
     </svg>
   );
