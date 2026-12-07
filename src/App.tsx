@@ -180,7 +180,7 @@ function App() {
             the axes, not the distances.
             <span className="hover-hint">
               {" "}
-              Hover the chart for a country's exact numbers, or one of the three underlined
+              Hover the chart for a country's change by energy source, or one of the three underlined
               phrases to pick out its group.
             </span>
           </p>

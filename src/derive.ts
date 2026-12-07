@@ -15,6 +15,20 @@ export type CountryChange = {
   country: string;
   dLowCarbon: number; // TWh, endYear minus startYear
   dFossil: number; // TWh, endYear minus startYear
+  bySource: Record<EnergySource, number>; // the same change, source by source (for the tooltip)
+};
+
+// how each source is named on the page
+export const SOURCE_LABELS: Record<EnergySource, string> = {
+  coal: "Coal",
+  oil: "Oil",
+  gas: "Gas",
+  nuclear: "Nuclear",
+  hydro: "Hydro",
+  solar: "Solar",
+  wind: "Wind",
+  biofuel: "Biofuel",
+  other_renewable: "Other renewables",
 };
 
 // sum of the given sources for one row; null if any of them is null
@@ -48,10 +62,17 @@ export const getCountryChanges = (
     const fossilEnd = sumSources(end, FOSSIL);
     if (lowStart === null || lowEnd === null || fossilStart === null || fossilEnd === null) continue;
 
+    // no source is null in either row (checked just above), so ?? 0 never applies; it is
+    // there because the row type allows null
+    const bySource = Object.fromEntries(
+      [...FOSSIL, ...LOW_CARBON].map((s) => [s, (end[s] ?? 0) - (start[s] ?? 0)]),
+    ) as Record<EnergySource, number>;
+
     changes.push({
       country,
       dLowCarbon: lowEnd - lowStart,
       dFossil: fossilEnd - fossilStart,
+      bySource,
     });
   }
 

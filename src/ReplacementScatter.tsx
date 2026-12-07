@@ -1,7 +1,10 @@
 import { useState } from "react";
 import * as d3 from "d3";
-import { getChangeGroup } from "./derive";
+import { FOSSIL, LOW_CARBON, SOURCE_LABELS, getChangeGroup } from "./derive";
 import type { ChangeGroup, CountryChange } from "./derive";
+import type { EnergySource } from "./data";
+import { Tooltip } from "./Tooltip";
+import type { InteractionData } from "./Tooltip";
 import { COLOR_FOSSIL_FELL, COLOR_FOSSIL_ROSE, COLOR_TEXT } from "./colors";
 
 type ReplacementScatterProps = {
@@ -28,11 +31,16 @@ const LABEL_CHAR_WIDTH = 6.2; // rough width of one character at LABEL_FONT_SIZE
 const LABEL_HEIGHT = 12;
 
 const formatTick = d3.format(",");
-const formatChange = d3.format("+,.0f"); // +210, −563
 
 // opacity of the dots and labels that are not the hovered country or group
 const DIMMED = 0.2;
-const READOUT_LINE_HEIGHT = 13;
+
+// the tooltip's second line: the country's group, in the subtitle's words
+const GROUP_TEXT: Record<ChangeGroup, string> = {
+  added: "Fossil use grew",
+  replaced: "Fossil use fell, low-carbon grew by more",
+  usedLess: "Used less energy overall",
+};
 
 // white outline behind text, so gridlines and dots can't cut through it
 const halo = { stroke: "white", strokeWidth: 3, paintOrder: "stroke" } as const;
@@ -179,6 +187,7 @@ export const ReplacementScatter = ({ width, height, data, hoveredGroup }: Replac
     group: getChangeGroup(d),
     dLowCarbon: d.dLowCarbon,
     dFossil: d.dFossil,
+    bySource: d.bySource,
   }));
   const pointOf = new Map(points.map((p) => [p.country, p]));
   // the line's label, shortened on narrow charts (same 360px cut-off as the 2020 note in
@@ -205,18 +214,48 @@ export const ReplacementScatter = ({ width, height, data, hoveredGroup }: Replac
     return hovered ? p.country === hovered.country : hoveredGroup ? p.group === hoveredGroup : true;
   };
 
-  // the readout goes on the side of the dot with more room, and above it unless the dot is
-  // near the top. The drop lines run down and to the left, so they never cross a readout above
-  const readoutRight = hovered !== null && hovered.cx < boundsWidth / 2;
-  const readoutX = hovered ? hovered.cx + (readoutRight ? 12 : -12) : 0;
-  const readoutY = hovered
-    ? hovered.cy > 56
-      ? hovered.cy - 12 - 2 * READOUT_LINE_HEIGHT
-      : hovered.cy + 20
-    : 0;
+  // --- tooltip ---
+  // built from the hovered point on each render, not stored in state: the state stays the
+  // country name, so the chart still redraws only when the nearest country changes
+  const sourceRows = (sources: EnergySource[], bySource: Record<EnergySource, number>) =>
+    sources
+      .map((s) => ({ label: SOURCE_LABELS[s], value: bySource[s] }))
+      // a change that rounds to zero would print as "+0": leave it out
+      .filter((row) => Math.abs(row.value) >= 0.5);
+
+  const interactionData: InteractionData | null = hovered && {
+    xPos: hovered.cx,
+    yPos: hovered.cy,
+    // the tooltip goes on the side of the dot with more room
+    flipX: hovered.cx > boundsWidth / 2,
+    flipY: hovered.cy > boundsHeight / 2,
+    title: hovered.country,
+    subtitle: `${GROUP_TEXT[hovered.group]}, 2014–2024`,
+    color: hovered.group === "added" ? COLOR_FOSSIL_ROSE : COLOR_FOSSIL_FELL,
+    unit: "TWh",
+    sections: [
+      {
+        label: "Fossil",
+        value: hovered.dFossil,
+        color: COLOR_FOSSIL_ROSE,
+        rows: sourceRows(FOSSIL, hovered.bySource),
+      },
+      {
+        label: "Low-carbon",
+        value: hovered.dLowCarbon,
+        color: COLOR_FOSSIL_FELL,
+        rows: sourceRows(LOW_CARBON, hovered.bySource),
+      },
+      { label: "All energy", value: hovered.dFossil + hovered.dLowCarbon },
+    ],
+  };
 
   return (
-    <svg width={width} height={height}>
+    // two layers in one positioned wrapper: the svg chart, and an html layer on top of it
+    // for the tooltip. display: block removes the gap an inline svg leaves under itself,
+    // which would make the wrapper taller than the height the chart was given
+    <div style={{ position: "relative", width, height }}>
+    <svg width={width} height={height} style={{ display: "block" }}>
       <g transform={`translate(${MARGIN.left},${MARGIN.top})`}>
         {/* grid and tick labels */}
         {X_TICKS.map((t) => (
@@ -281,7 +320,7 @@ export const ReplacementScatter = ({ width, height, data, hoveredGroup }: Replac
         {/* country labels, drawn after the dots so nothing paints over them */}
         {labels.map(
           (l) =>
-            // the hovered country's label is replaced by its readout
+            // the hovered country's label is hidden: the tooltip names it
             l.country !== hovered?.country && (
               <text
                 key={l.country}
@@ -324,8 +363,9 @@ export const ReplacementScatter = ({ width, height, data, hoveredGroup }: Replac
           Change in fossil energy (TWh) →
         </text>
 
-        {/* hover layer: drop lines to both axes, a ring around the dot, and the exact values.
-            Only this layer is added or removed on hover; the dots above just change opacity */}
+        {/* hover layer: drop lines to both axes and a ring around the dot (the values are in
+            the tooltip). Only this layer is added or removed on hover; the dots above just
+            change opacity */}
         {hovered && (
           <g>
             <line
@@ -352,22 +392,6 @@ export const ReplacementScatter = ({ width, height, data, hoveredGroup }: Replac
               stroke={COLOR_TEXT}
               strokeWidth={1.5}
             />
-            <text
-              y={readoutY}
-              textAnchor={readoutRight ? "start" : "end"}
-              fontSize={LABEL_FONT_SIZE}
-              {...halo}
-            >
-              <tspan x={readoutX} fontWeight={600} fill={COLOR_TEXT}>
-                {hovered.country}
-              </tspan>
-              <tspan x={readoutX} dy={READOUT_LINE_HEIGHT} fill={COLOR_FOSSIL_ROSE}>
-                fossil {formatChange(hovered.dFossil)} TWh
-              </tspan>
-              <tspan x={readoutX} dy={READOUT_LINE_HEIGHT} fill={COLOR_FOSSIL_FELL}>
-                low-carbon {formatChange(hovered.dLowCarbon)} TWh
-              </tspan>
-            </text>
           </g>
         )}
 
@@ -396,5 +420,22 @@ export const ReplacementScatter = ({ width, height, data, hoveredGroup }: Replac
         />
       </g>
     </svg>
+
+      {/* tooltip layer: laid over the bounds (not the whole svg), so a dot's cx and cy are
+          also the tooltip's left and top. pointerEvents: none lets the mouse through to the
+          hit rect underneath; without it the hover would never fire */}
+      <div
+        style={{
+          position: "absolute",
+          top: MARGIN.top,
+          left: MARGIN.left,
+          width: boundsWidth,
+          height: boundsHeight,
+          pointerEvents: "none",
+        }}
+      >
+        <Tooltip interactionData={interactionData} />
+      </div>
+    </div>
   );
 };
