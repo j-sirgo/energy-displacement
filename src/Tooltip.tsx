@@ -18,6 +18,9 @@ export type InteractionData = {
   // which side of the anchor has less room: the tooltip goes to the other side
   flipX: boolean;
   flipY: boolean;
+  // room (px) on the side the tooltip opens to; it narrows to fit instead of being cut off
+  // by the edge of a small screen. Omit when there is always room
+  maxWidth?: number;
   title: string;
   subtitle?: string;
   color?: string; // border color, to tie the tooltip to its mark
@@ -27,7 +30,8 @@ export type InteractionData = {
 
 type TooltipProps = { interactionData: InteractionData | null };
 
-const OFFSET = 14; // px between the mark and the tooltip's corner
+export const TOOLTIP_OFFSET = 14; // px between the mark and the tooltip's corner
+const TOOLTIP_MAX_WIDTH = 240;
 
 // formatted here, not in each chart, so every tooltip shows numbers the same way: +210, −563
 const formatValue = d3.format("+,.0f");
@@ -35,18 +39,24 @@ const formatValue = d3.format("+,.0f");
 export const Tooltip = ({ interactionData }: TooltipProps) => {
   if (!interactionData) return null;
 
-  const { xPos, yPos, flipX, flipY, title, subtitle, color, unit, sections } = interactionData;
+  const { xPos, yPos, flipX, flipY, maxWidth, title, subtitle, color, unit, sections } = interactionData;
 
   // translate by the tooltip's own size (-100%) to flip it, so its width and height never
   // have to be measured
-  const shiftX = flipX ? `calc(-100% - ${OFFSET}px)` : `${OFFSET}px`;
-  const shiftY = flipY ? `calc(-100% - ${OFFSET}px)` : `${OFFSET}px`;
+  const shiftX = flipX ? `calc(-100% - ${TOOLTIP_OFFSET}px)` : `${TOOLTIP_OFFSET}px`;
+  const shiftY = flipY ? `calc(-100% - ${TOOLTIP_OFFSET}px)` : `${TOOLTIP_OFFSET}px`;
 
   return (
     <div
       className="tooltip"
       role="tooltip"
-      style={{ left: xPos, top: yPos, transform: `translate(${shiftX}, ${shiftY})`, borderColor: color }}
+      style={{
+        left: xPos,
+        top: yPos,
+        transform: `translate(${shiftX}, ${shiftY})`,
+        maxWidth: Math.min(TOOLTIP_MAX_WIDTH, maxWidth ?? TOOLTIP_MAX_WIDTH),
+        borderColor: color,
+      }}
     >
       <div className="tooltip-title">{title}</div>
       {subtitle && <div className="tooltip-subtitle">{subtitle}</div>}

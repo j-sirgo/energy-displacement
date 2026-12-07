@@ -3,7 +3,7 @@ import * as d3 from "d3";
 import { FOSSIL, LOW_CARBON, SOURCE_LABELS, getChangeGroup } from "./derive";
 import type { ChangeGroup, CountryChange } from "./derive";
 import type { EnergySource } from "./data";
-import { Tooltip } from "./Tooltip";
+import { Tooltip, TOOLTIP_OFFSET } from "./Tooltip";
 import type { InteractionData } from "./Tooltip";
 import { COLOR_FOSSIL_FELL, COLOR_FOSSIL_ROSE, COLOR_TEXT } from "./colors";
 
@@ -223,12 +223,19 @@ export const ReplacementScatter = ({ width, height, data, hoveredGroup }: Replac
       // a change that rounds to zero would print as "+0": leave it out
       .filter((row) => Math.abs(row.value) >= 0.5);
 
+  // room for the tooltip on each side of the hovered dot, out to the edge of the svg (the
+  // margins count: the tooltip is html, so it can cover the axis labels)
+  const roomLeft = hovered ? hovered.cx + MARGIN.left - TOOLTIP_OFFSET : 0;
+  const roomRight = hovered ? boundsWidth - hovered.cx + MARGIN.right - TOOLTIP_OFFSET : 0;
+
   const interactionData: InteractionData | null = hovered && {
     xPos: hovered.cx,
     yPos: hovered.cy,
-    // the tooltip goes on the side of the dot with more room
-    flipX: hovered.cx > boundsWidth / 2,
+    // the tooltip goes on the side of the dot with more room, and on a phone, where neither
+    // side fits it whole, it narrows to that room so the screen edge can't cut it
+    flipX: roomLeft > roomRight,
     flipY: hovered.cy > boundsHeight / 2,
+    maxWidth: Math.max(roomLeft, roomRight),
     title: hovered.country,
     subtitle: `${GROUP_TEXT[hovered.group]}, 2014–2024`,
     color: hovered.group === "added" ? COLOR_FOSSIL_ROSE : COLOR_FOSSIL_FELL,
